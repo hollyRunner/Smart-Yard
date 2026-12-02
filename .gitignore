@@ -1,0 +1,16 @@
+# Виртуальное окружение Python
+.venv/
+venv/
+
+# Кэш Python
+__pycache__/
+*.py[cod]
+
+# Папка с тестовыми картинками (чтобы не заливать гигабайты фото)
+images/
+plates/
+
+# Системные файлы
+.DS_Store
+Thumbs.db
+.vscode/
