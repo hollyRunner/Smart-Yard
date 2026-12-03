@@ -102,7 +102,7 @@ engine = RapidOCR()
 
 params = pika.ConnectionParameters(
     host="localhost",
-    virtual_host="smartyard",
+    virtual_host="/",
     credentials=pika.PlainCredentials("guest", "guest"),
 )
 connection = pika.BlockingConnection(params)
