@@ -45,7 +45,7 @@ REGIONS_3 = {
     "777", "797", "799", "977",
 }
 
-CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳"
+CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳挂"
 CN_PLATE_RE = re.compile(rf"[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
