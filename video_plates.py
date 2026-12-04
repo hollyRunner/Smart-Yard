@@ -5,13 +5,18 @@ import time
 from datetime import datetime
 
 import cv2
-import numpy as np
 import pika
 from rapidocr_onnxruntime import RapidOCR
 
 CAMERA_ID = "video_cam_1"
-DEDUP_TTL_SECONDS = 45
+DEDUP_TTL_SECONDS = 120
 PROCESS_EVERY_N_FRAMES = 12
+
+# Подтверждение номера: минимум N совпадений за CONFIRM_WINDOW_SECONDS секунд
+CONFIRM_HITS = 2
+CONFIRM_WINDOW_SECONDS = 8.0
+# Минимальный порог уверенности OCR
+MIN_SCORE = 0.70
 
 RABBIT_HOST = "localhost"
 RABBIT_PORT = 5672
@@ -39,7 +44,7 @@ REGIONS_3 = {
 }
 
 CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳"
-CN_PLATE_RE = re.compile(rf"[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}")
+CN_PLATE_RE = re.compile(rf"^[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}$")
 
 
 def valid_region(region: str) -> bool:
@@ -75,20 +80,26 @@ def find_ru_plate(text: str) -> str | None:
 
 def find_cn_plate(text: str) -> str | None:
     cleaned = re.sub(r"[\s·•.\-_/]+", "", text.upper())
-    match = CN_PLATE_RE.search(cleaned)
-    return match.group(0) if match else None
+    for i in range(len(cleaned)):
+        chunk = cleaned[i:i + 7]
+        if len(chunk) == 7 and CN_PLATE_RE.match(chunk):
+            return chunk
+    return None
 
 
-def extract_plates(result) -> list[dict]:
+def extract_plates(result, min_score: float = MIN_SCORE) -> list[dict]:
     items = []
     for box, text, score in result:
+        sc = float(score)
+        if sc < min_score:
+            continue
         ys = [p[1] for p in box]
         items.append({
             "x": box[0][0],
             "cy": sum(ys) / 4,
             "h": max(ys) - min(ys),
             "text": text,
-            "score": float(score),
+            "score": sc,
         })
 
     candidates = [(it["text"], it["score"], it["text"]) for it in items]
@@ -137,17 +148,50 @@ def enhance_frame(img):
     return cv2.cvtColor(cv2.merge((l_ch, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
 
 
-def recognize_frame(engine, frame) -> tuple[list[dict], list[str]]:
+def recognize_frame(engine, frame, min_score: float = MIN_SCORE) -> tuple[list[dict], list[str]]:
     result, _ = engine(frame)
     raw_texts = [str(x[1]) for x in (result or [])]
-    plates = extract_plates(result) if result else []
+    plates = extract_plates(result, min_score=min_score) if result else []
     if plates:
         return plates, raw_texts
 
     enh_res, _ = engine(enhance_frame(frame))
     enh_texts = [str(x[1]) for x in (enh_res or [])]
-    plates = extract_plates(enh_res) if enh_res else []
+    plates = extract_plates(enh_res, min_score=min_score) if enh_res else []
     return plates, raw_texts or enh_texts
+
+
+def is_truncated_of_recent(
+    plate: str,
+    sent_cache: dict[tuple[str, str], float],
+    now_ts: float,
+    ttl: float,
+) -> bool:
+    if len(plate) < 8:
+        return False
+    prefix6 = plate[:6]
+    for (cam, prev_plate), ts in sent_cache.items():
+        if cam != CAMERA_ID or (now_ts - ts) > ttl:
+            continue
+        if prev_plate.startswith(prefix6) and len(prev_plate) > len(plate):
+            return True
+    return False
+
+
+def record_and_confirm(
+    hits_cache: dict[tuple[str, str], list[float]],
+    camera_id: str,
+    plate: str,
+    now_ts: float,
+    required_hits: int,
+    window_sec: float,
+) -> tuple[bool, int]:
+    key = (camera_id, plate)
+    timestamps = [t for t in hits_cache.get(key, []) if (now_ts - t) <= window_sec]
+    timestamps.append(now_ts)
+    hits_cache[key] = timestamps
+    count = len(timestamps)
+    return count >= required_hits, count
 
 
 class Publisher:
@@ -209,8 +253,8 @@ def main() -> None:
     parser.add_argument("--source", default=r"C:\plates\test.mp4")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--min-score", type=float, default=0.70)
-    parser.add_argument("--hits", type=int, default=2)
+    parser.add_argument("--min-score", type=float, default=MIN_SCORE)
+    parser.add_argument("--hits", type=int, default=CONFIRM_HITS)
     args = parser.parse_args()
 
     source = int(args.source) if args.source.isdigit() else args.source
@@ -221,11 +265,15 @@ def main() -> None:
 
     engine = RapidOCR()
     publisher = Publisher()
-    cache: dict[tuple[str, str], float] = {}
+    hits_cache: dict[tuple[str, str], list[float]] = {}
+    sent_cache: dict[tuple[str, str], float] = {}
     frame_idx = 0
     sent = 0
 
-    print(f"Старт обработки видео: {source}")
+    print(
+        f"Старт обработки видео: {source} "
+        f"(min_score={args.min_score}, hits={args.hits}/{CONFIRM_WINDOW_SECONDS}s, ttl={DEDUP_TTL_SECONDS}s)"
+    )
     try:
         while True:
             ok, frame = cap.read()
@@ -235,7 +283,7 @@ def main() -> None:
 
             frame_idx += 1
             if frame_idx % PROCESS_EVERY_N_FRAMES == 0:
-                plates, raw_texts = recognize_frame(engine, frame)
+                plates, raw_texts = recognize_frame(engine, frame, min_score=args.min_score)
                 if args.debug:
                     print(f"[Кадр {frame_idx}] OCR={raw_texts} -> plates={[p['plate'] for p in plates]}")
 
@@ -243,23 +291,46 @@ def main() -> None:
                     best = plates[0]
                     best_plate = best["plate"]
                     now_ts = time.monotonic()
-                    last_ts = cache.get((CAMERA_ID, best_plate))
 
-                    if last_ts is None or (now_ts - last_ts) >= DEDUP_TTL_SECONDS:
-                        payload = {
-                            "timestamp": datetime.now().isoformat(),
-                            "camera_id": CAMERA_ID,
-                            "image": f"{source}#frame_{frame_idx}",
-                            "best_plate": best_plate,
-                            "best_country": best["country"],
-                            "best_score": best["score"],
-                            "plates_detected": [p["plate"] for p in plates],
-                            "plates_details": plates,
-                        }
-                        if publisher.publish(payload):
-                            cache[(CAMERA_ID, best_plate)] = now_ts
-                            sent += 1
-                            print(f"[Кадр {frame_idx}] Отправлено в 1С: {best_plate} (score={best['score']})")
+                    last_sent = sent_cache.get((CAMERA_ID, best_plate))
+                    if last_sent is not None and (now_ts - last_sent) < DEDUP_TTL_SECONDS:
+                        if args.debug:
+                            print(f"[Кадр {frame_idx}] {best_plate}: дубль в пределах {DEDUP_TTL_SECONDS}с")
+                        continue
+
+                    if is_truncated_of_recent(best_plate, sent_cache, now_ts, DEDUP_TTL_SECONDS):
+                        if args.debug:
+                            print(f"[Кадр {frame_idx}] {best_plate}: пропущен как укороченный вариант недавнего номера")
+                        continue
+
+                    confirmed, hit_count = record_and_confirm(
+                        hits_cache,
+                        CAMERA_ID,
+                        best_plate,
+                        now_ts,
+                        required_hits=args.hits,
+                        window_sec=CONFIRM_WINDOW_SECONDS,
+                    )
+                    if not confirmed:
+                        if args.debug:
+                            print(f"[Кадр {frame_idx}] {best_plate}: подтверждение {hit_count}/{args.hits}")
+                        continue    
+
+                    payload = {
+                        "timestamp": datetime.now().isoformat(),
+                        "camera_id": CAMERA_ID,
+                        "image": f"{source}#frame_{frame_idx}",
+                        "best_plate": best_plate,
+                        "best_country": best["country"],
+                        "best_score": best["score"],
+                        "plates_detected": [p["plate"] for p in plates],
+                        "plates_details": plates,
+                    }
+                    if publisher.publish(payload):
+                        sent_cache[(CAMERA_ID, best_plate)] = now_ts
+                        hits_cache.pop((CAMERA_ID, best_plate), None)
+                        sent += 1
+                        print(f"[Кадр {frame_idx}] Отправлено в 1С: {best_plate} (score={best['score']})")
 
             if args.show:
                 cv2.imshow("SmartYard Video", frame)
