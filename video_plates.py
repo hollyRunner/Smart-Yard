@@ -209,6 +209,8 @@ def main() -> None:
     parser.add_argument("--source", default=r"C:\plates\test.mp4")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--min-score", type=float, default=0.70)
+    parser.add_argument("--hits", type=int, default=2)
     args = parser.parse_args()
 
     source = int(args.source) if args.source.isdigit() else args.source
