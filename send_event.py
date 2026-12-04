@@ -1,15 +1,24 @@
-from datetime import datetime
+import argparse
 import json
-from pathlib import Path
 import re
+import shutil
 import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
 import pika
 from rapidocr_onnxruntime import RapidOCR
 
-# --- НАСТРОЙКИ ---
 PLATES_DIR = Path(r"C:\plates")
+DONE_DIR = PLATES_DIR / "done"
+ERROR_DIR = PLATES_DIR / "errors"
+EXPECTED_FILE = PLATES_DIR / "expected.csv"
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 CAMERA_ID = "test_cam_1"
+POLL_SECONDS = 2
+DEDUP_TTL_SECONDS = 45
 
 RABBIT_HOST = "localhost"
 RABBIT_PORT = 5672
@@ -18,10 +27,6 @@ RABBIT_USER = "guest"
 RABBIT_PASS = "guest"
 RABBIT_QUEUE = "yard.plates"
 
-# Защита от дублей: сколько секунд не отправлять повторно тот же номер с той же камеры
-DEDUP_TTL_SECONDS = 45
-
-# --- НОРМАЛИЗАЦИЯ РОССИЙСКИХ НОМЕРОВ ---
 RU_LETTERS = "АВЕКМНОРСТУХ"
 LAT_TO_RU = str.maketrans({
     "A": "А", "B": "В", "E": "Е", "K": "К", "M": "М",
@@ -31,9 +36,22 @@ LAT_TO_RU = str.maketrans({
 DIG_TO_LET = {"0": "О", "8": "В", "4": "А"}
 LET_TO_DIG = {"О": "0", "В": "8", "З": "3", "Б": "6", "Ч": "4"}
 
-# --- ПОДДЕРЖКА КИТАЙСКИХ НОМЕРОВ (ПОСЛЕ ПРОВЕРКИ РФ) ---
+REGIONS_2 = {f"{i:02d}" for i in range(1, 100) if i != 20}
+REGIONS_3 = {
+    "102", "113", "116", "121", "122", "123", "124", "125", "126", "134",
+    "136", "138", "142", "147", "150", "152", "154", "155", "159", "161",
+    "163", "164", "173", "174", "177", "178", "186", "190", "193", "196",
+    "197", "198", "199", "550", "702", "716", "750", "761", "763", "774",
+    "777", "797", "799", "977",
+}
+
 CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳"
 CN_PLATE_RE = re.compile(rf"[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def valid_region(region: str) -> bool:
+    return region in REGIONS_2 or region in REGIONS_3
 
 
 def fix_ru_window(s: str) -> str | None:
@@ -58,7 +76,7 @@ def find_ru_plate(text: str) -> str | None:
         for n in (9, 8):
             if i + n <= len(s):
                 fixed = fix_ru_window(s[i:i + n])
-                if fixed:
+                if fixed and valid_region(fixed[6:]):
                     return fixed
     return None
 
@@ -93,114 +111,282 @@ def extract_plates(result) -> list[dict]:
                     f"{a['text']} + {b['text']}",
                 ))
 
-    plates = []
-    seen = set()
-
+    found: dict[str, dict] = {}
     for text, score, raw in candidates:
-        p = find_ru_plate(text)
-        if p and p not in seen:
-            seen.add(p)
-            plates.append({
-                "plate": p,
-                "country": "RU",
+        plate = find_ru_plate(text)
+        country = "RU"
+        if not plate:
+            plate = find_cn_plate(text)
+            country = "CN"
+        if not plate:
+            continue
+        current = found.get(plate)
+        if current is None or score > current["score"]:
+            found[plate] = {
+                "plate": plate,
+                "country": country,
                 "raw": raw,
                 "score": round(score, 2),
-            })
+            }
 
-    for text, score, raw in candidates:
-        cn = find_cn_plate(text)
-        if cn and cn not in seen:
-            seen.add(cn)
-            plates.append({
-                "plate": cn,
-                "country": "CN",
-                "raw": raw,
-                "score": round(score, 2),
-            })
-
-    return plates
+    return sorted(found.values(), key=lambda p: p["score"], reverse=True)
 
 
-def is_duplicate(cache: dict[tuple[str, str], float], camera_id: str, plate: str, now_ts: float, ttl: int) -> bool:
-    key = (camera_id, plate)
-    last_ts = cache.get(key)
-    if last_ts is not None and (now_ts - last_ts) < ttl:
+def enhance_image(img):
+    h, w = img.shape[:2]
+    longest = max(h, w)
+    if longest < 1200:
+        scale = 1200 / longest
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l_channel, a_channel, b_channel = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    l_channel = clahe.apply(l_channel)
+    return cv2.cvtColor(cv2.merge((l_channel, a_channel, b_channel)), cv2.COLOR_LAB2BGR)
+
+
+def recognize(engine, image_bytes: bytes) -> list[dict]:
+    result, _ = engine(image_bytes)
+    plates = extract_plates(result) if result else []
+    if plates:
+        return plates
+    img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return []
+    result, _ = engine(enhance_image(img))
+    return extract_plates(result) if result else []
+
+
+def normalize_expected(plate: str) -> str:
+    s = re.sub(r"[\s·•.\-_/]+", "", plate.upper())
+    if CJK_RE.search(s):
+        return s
+    return s.translate(LAT_TO_RU)
+
+
+def load_expected() -> dict[str, str]:
+    expected: dict[str, str] = {}
+    if not EXPECTED_FILE.exists():
+        return expected
+    raw = EXPECTED_FILE.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1251")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = re.split(r"[;,\t]", line, maxsplit=1)
+        if len(parts) != 2:
+            continue
+        name, plate = parts[0].strip().lower(), parts[1].strip()
+        if name and plate:
+            expected[name] = normalize_expected(plate)
+    return expected
+
+
+def check_expected(name: str, best_plate: str, expected: dict[str, str], stats: dict) -> None:
+    key = name.lower()
+    if key not in expected:
+        return
+    stats["total"] += 1
+    got = best_plate or "ничего"
+    if got == expected[key]:
+        stats["ok"] += 1
+    else:
+        stats["fails"].append((name, expected[key], got))
+
+
+def print_stats(stats: dict) -> None:
+    if stats["total"] == 0:
+        return
+    percent = stats["ok"] * 100 / stats["total"]
+    print(f"Точность: {stats['ok']} из {stats['total']} ({percent:.0f}%)")
+    for name, exp, got in stats["fails"]:
+        print(f"  {name}: ожидалось {exp}, получено {got}")
+
+
+def is_duplicate(cache: dict, camera_id: str, plate: str, now_ts: float, ttl: int) -> bool:
+    last_ts = cache.get((camera_id, plate))
+    return last_ts is not None and (now_ts - last_ts) < ttl
+
+
+def unique_path(folder: Path, name: str) -> Path:
+    target = folder / name
+    if not target.exists():
+        return target
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    return folder / f"{target.stem}_{stamp}{target.suffix}"
+
+
+class Publisher:
+    def __init__(self) -> None:
+        self.connection = None
+        self.channel = None
+
+    def connect(self) -> None:
+        params = pika.ConnectionParameters(
+            host=RABBIT_HOST,
+            port=RABBIT_PORT,
+            virtual_host=RABBIT_VHOST,
+            credentials=pika.PlainCredentials(RABBIT_USER, RABBIT_PASS),
+            heartbeat=60,
+            blocked_connection_timeout=30,
+        )
+        self.connection = pika.BlockingConnection(params)
+        self.channel = self.connection.channel()
+        self.channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
+
+    def close(self) -> None:
+        try:
+            if self.connection is not None and self.connection.is_open:
+                self.connection.close()
+        except Exception:
+            pass
+        self.connection = None
+        self.channel = None
+
+    def publish(self, payload: dict) -> bool:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        for _ in range(2):
+            try:
+                if (
+                    self.connection is None
+                    or self.connection.is_closed
+                    or self.channel is None
+                    or self.channel.is_closed
+                ):
+                    self.connect()
+                self.channel.basic_publish(
+                    exchange="",
+                    routing_key=RABBIT_QUEUE,
+                    body=body,
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        content_type="application/json",
+                    ),
+                )
+                return True
+            except (pika.exceptions.AMQPError, OSError) as exc:
+                print(f"[RabbitMQ] {exc}")
+                self.close()
+        return False
+
+    def idle(self, seconds: float) -> None:
+        if self.connection is not None and self.connection.is_open:
+            try:
+                self.connection.sleep(seconds)
+                return
+            except (pika.exceptions.AMQPError, OSError):
+                self.close()
+        time.sleep(seconds)
+
+
+def process_file(path: Path, engine, publisher: Publisher, cache: dict,
+                 expected: dict[str, str], stats: dict) -> bool:
+    image_bytes = path.read_bytes()
+    plates = recognize(engine, image_bytes)
+    best = plates[0] if plates else None
+    best_plate = best["plate"] if best else ""
+    now_ts = time.monotonic()
+    dest = unique_path(DONE_DIR, path.name)
+
+    if best and is_duplicate(cache, CAMERA_ID, best_plate, now_ts, DEDUP_TTL_SECONDS):
+        check_expected(path.name, best_plate, expected, stats)
+        shutil.move(str(path), str(dest))
+        print(f"{path.name}: {best_plate} дубль в пределах {DEDUP_TTL_SECONDS} сек, пропущено")
         return True
-    cache[key] = now_ts
-    return False
+
+    payload = {
+        "timestamp": datetime.now().isoformat(),
+        "camera_id": CAMERA_ID,
+        "image": str(dest),
+        "best_plate": best_plate,
+        "best_country": best["country"] if best else "",
+        "best_score": best["score"] if best else 0.0,
+        "plates_detected": [p["plate"] for p in plates],
+        "plates_details": plates,
+    }
+
+    if not publisher.publish(payload):
+        print(f"{path.name}: RabbitMQ недоступен, повторю позже")
+        return False
+
+    if best:
+        cache[(CAMERA_ID, best_plate)] = now_ts
+    check_expected(path.name, best_plate, expected, stats)
+    shutil.move(str(path), str(dest))
+    print(f"{path.name}: {best_plate or 'номер не найден'}")
+    return True
+
+
+def pending_images() -> list[Path]:
+    return sorted(
+        p for p in PLATES_DIR.iterdir()
+        if p.is_file() and p.suffix.lower() in EXTENSIONS
+    )
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--once", action="store_true")
+    args = parser.parse_args()
+
     if not PLATES_DIR.exists():
         print("Папка не найдена:", PLATES_DIR)
         raise SystemExit(1)
 
-    images = sorted(
-        p for p in PLATES_DIR.iterdir()
-        if p.is_file() and p.suffix.lower() in EXTENSIONS
-    )
-    if not images:
-        print("В папке нет изображений:", PLATES_DIR)
-        raise SystemExit(1)
+    DONE_DIR.mkdir(exist_ok=True)
+    ERROR_DIR.mkdir(exist_ok=True)
 
-    print(f"Найдено изображений: {len(images)}")
     engine = RapidOCR()
-    seen_cache: dict[tuple[str, str], float] = {}
+    expected = load_expected()
+    stats = {"total": 0, "ok": 0, "fails": []}
+    cache: dict = {}
+    sizes: dict[Path, int] = {}
+    publisher = Publisher()
 
-    params = pika.ConnectionParameters(
-        host=RABBIT_HOST,
-        port=RABBIT_PORT,
-        virtual_host=RABBIT_VHOST,
-        credentials=pika.PlainCredentials(RABBIT_USER, RABBIT_PASS),
-    )
-    connection = pika.BlockingConnection(params)
-    channel = connection.channel()
-    channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
+    if args.once:
+        print("Режим: разовая обработка папки")
+    else:
+        print("Режим: слежение за папкой, остановка Ctrl+C")
+    print("Папка:", PLATES_DIR)
+    if expected:
+        print("Эталонных номеров в expected.csv:", len(expected))
 
-    sent_count = 0
-    skipped_dups = 0
-
-    for image_path in images:
-        try:
-            image_bytes = image_path.read_bytes()
-            result, _ = engine(image_bytes)
-        except Exception as exc:
-            print(f"[ОШИБКА] {image_path.name}: {exc}")
-            continue
-
-        plates = extract_plates(result) if result else []
-        now_ts = time.monotonic()
-
-        unique_plates = []
-        for p_item in plates:
-            if not is_duplicate(seen_cache, CAMERA_ID, p_item["plate"], now_ts, DEDUP_TTL_SECONDS):
-                unique_plates.append(p_item)
-            else:
-                skipped_dups += 1
-
-        if plates and not unique_plates:
-            print(f"{image_path.name}: дубль в пределах {DEDUP_TTL_SECONDS} сек — пропущено")
-            continue
-
-        payload = {
-            "timestamp": datetime.now().isoformat(),
-            "camera_id": CAMERA_ID,
-            "plates_detected": [p["plate"] for p in unique_plates],
-            "plates_details": unique_plates,
-            "image": str(image_path),
-        }
-
-        channel.basic_publish(
-            exchange="",
-            routing_key=RABBIT_QUEUE,
-            body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            properties=pika.BasicProperties(delivery_mode=2),
-        )
-        sent_count += 1
-        print(f"{image_path.name}: {payload['plates_detected'] or 'номер не найден'}")
-
-    connection.close()
-    print(f"Готово. Отправлено событий: {sent_count}, отсеяно дублей: {skipped_dups}.")
+    try:
+        while True:
+            for path in pending_images():
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    continue
+                if not args.once and (size == 0 or sizes.get(path) != size):
+                    sizes[path] = size
+                    continue
+                try:
+                    finished = process_file(path, engine, publisher, cache, expected, stats)
+                except OSError as exc:
+                    print(f"[ОШИБКА ДОСТУПА] {path.name}: {exc}")
+                    continue
+                except Exception as exc:
+                    print(f"[ОШИБКА] {path.name}: {exc}")
+                    try:
+                        shutil.move(str(path), str(unique_path(ERROR_DIR, path.name)))
+                    except OSError:
+                        pass
+                    finished = True
+                if finished:
+                    sizes.pop(path, None)
+            if args.once:
+                break
+            publisher.idle(POLL_SECONDS)
+    except KeyboardInterrupt:
+        print("Остановлено.")
+    finally:
+        publisher.close()
+        print_stats(stats)
 
 
 if __name__ == "__main__":
