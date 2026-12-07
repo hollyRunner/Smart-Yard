@@ -9,14 +9,12 @@ import pika
 from rapidocr_onnxruntime import RapidOCR
 
 CAMERA_ID = "video_cam_1"
-DEDUP_TTL_SECONDS = 120
+DEDUP_TTL_SECONDS = 30
 PROCESS_EVERY_N_FRAMES = 12
 
-# Подтверждение номера: минимум N совпадений за CONFIRM_WINDOW_SECONDS секунд
 CONFIRM_HITS = 2
 CONFIRM_WINDOW_SECONDS = 8.0
-# Минимальный порог уверенности OCR
-MIN_SCORE = 0.70
+MIN_SCORE = 0.65
 
 RABBIT_HOST = "localhost"
 RABBIT_PORT = 5672
@@ -43,9 +41,6 @@ REGIONS_3 = {
     "777", "797", "799", "977",
 }
 
-CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳挂" 
-CN_PLATE_RE = re.compile(rf"^[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}$")
-
 
 def valid_region(region: str) -> bool:
     return region in REGIONS_2 or region in REGIONS_3
@@ -69,21 +64,11 @@ def fix_ru_window(s: str) -> str | None:
 
 def find_ru_plate(text: str) -> str | None:
     s = re.sub(r"[^A-Z0-9А-Я]", "", text.upper().translate(LAT_TO_RU))
-    for i in range(len(s)):
-        for n in (9, 8):
-            if i + n <= len(s):
-                fixed = fix_ru_window(s[i:i + n])
-                if fixed and valid_region(fixed[6:]):
-                    return fixed
-    return None
-
-
-def find_cn_plate(text: str) -> str | None:
-    cleaned = re.sub(r"[\s·•.\-_/]+", "", text.upper())
-    for i in range(len(cleaned)):
-        chunk = cleaned[i:i + 7]
-        if len(chunk) == 7 and CN_PLATE_RE.match(chunk):
-            return chunk
+    for n in (9, 8):
+        for i in range(len(s) - n + 1):
+            fixed = fix_ru_window(s[i:i + n])
+            if fixed and valid_region(fixed[6:]):
+                return fixed
     return None
 
 
@@ -102,37 +87,41 @@ def extract_plates(result, min_score: float = MIN_SCORE) -> list[dict]:
             "score": sc,
         })
 
+    items.sort(key=lambda it: it["x"])
     candidates = [(it["text"], it["score"], it["text"]) for it in items]
-    for a in items:
-        for b in items:
-            if a is b or a["x"] >= b["x"]:
-                continue
-            if abs(a["cy"] - b["cy"]) < max(a["h"], b["h"]):
-                candidates.append((
-                    a["text"] + b["text"],
-                    min(a["score"], b["score"]),
-                    f"{a['text']} + {b['text']}",
-                ))
+
+    for i in range(len(items)):
+        a = items[i]
+        merged_text = a["text"]
+        merged_score = a["score"]
+        merged_raw = a["text"]
+        for j in range(i + 1, len(items)):
+            b = items[j]
+            if abs(a["cy"] - b["cy"]) < max(a["h"], b["h"]) * 1.2:
+                merged_text += b["text"]
+                merged_score = min(merged_score, b["score"])
+                merged_raw += f" + {b['text']}"
+                candidates.append((merged_text, merged_score, merged_raw))
 
     found: dict[str, dict] = {}
     for text, score, raw in candidates:
         plate = find_ru_plate(text)
-        country = "RU"
-        if not plate:
-            plate = find_cn_plate(text)
-            country = "CN"
         if not plate:
             continue
         current = found.get(plate)
         if current is None or score > current["score"]:
             found[plate] = {
                 "plate": plate,
-                "country": country,
+                "country": "RU",
                 "raw": raw,
                 "score": round(score, 2),
             }
 
-    return sorted(found.values(), key=lambda p: p["score"], reverse=True)
+    return sorted(
+        found.values(),
+        key=lambda p: (len(p["plate"]), p["score"]),
+        reverse=True,
+    )
 
 
 def enhance_frame(img):
@@ -143,22 +132,25 @@ def enhance_frame(img):
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     l_ch, a_ch, b_ch = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
     l_ch = clahe.apply(l_ch)
     return cv2.cvtColor(cv2.merge((l_ch, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
 
 
-def recognize_frame(engine, frame, min_score: float = MIN_SCORE) -> tuple[list[dict], list[str]]:
+def recognize_frame(engine, frame, min_score: float = MIN_SCORE, use_enhance: bool = False) -> tuple[list[dict], list[str]]:
     result, _ = engine(frame)
     raw_texts = [str(x[1]) for x in (result or [])]
     plates = extract_plates(result, min_score=min_score) if result else []
     if plates:
         return plates, raw_texts
 
-    enh_res, _ = engine(enhance_frame(frame))
-    enh_texts = [str(x[1]) for x in (enh_res or [])]
-    plates = extract_plates(enh_res, min_score=min_score) if enh_res else []
-    return plates, raw_texts or enh_texts
+    if use_enhance:
+        enh_res, _ = engine(enhance_frame(frame))
+        enh_texts = [str(x[1]) for x in (enh_res or [])]
+        plates = extract_plates(enh_res, min_score=min_score) if enh_res else []
+        return plates, raw_texts + enh_texts
+
+    return plates, raw_texts
 
 
 def is_truncated_of_recent(
@@ -206,7 +198,8 @@ class Publisher:
             virtual_host=RABBIT_VHOST,
             credentials=pika.PlainCredentials(RABBIT_USER, RABBIT_PASS),
             heartbeat=60,
-            blocked_connection_timeout=30,
+            blocked_connection_timeout=15,
+            socket_timeout=5,
         )
         self.connection = pika.BlockingConnection(params)
         self.channel = self.connection.channel()
@@ -253,6 +246,7 @@ def main() -> None:
     parser.add_argument("--source", default=r"C:\plates\test.mp4")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--enhance", action="store_true")
     parser.add_argument("--min-score", type=float, default=MIN_SCORE)
     parser.add_argument("--hits", type=int, default=CONFIRM_HITS)
     args = parser.parse_args()
@@ -283,7 +277,12 @@ def main() -> None:
 
             frame_idx += 1
             if frame_idx % PROCESS_EVERY_N_FRAMES == 0:
-                plates, raw_texts = recognize_frame(engine, frame, min_score=args.min_score)
+                plates, raw_texts = recognize_frame(
+                    engine,
+                    frame,
+                    min_score=args.min_score,
+                    use_enhance=args.enhance,
+                )
                 if args.debug:
                     print(f"[Кадр {frame_idx}] OCR={raw_texts} -> plates={[p['plate'] for p in plates]}")
 
@@ -292,15 +291,15 @@ def main() -> None:
                     best_plate = best["plate"]
                     now_ts = time.monotonic()
 
+                    if is_truncated_of_recent(best_plate, sent_cache, now_ts, DEDUP_TTL_SECONDS):
+                        if args.debug:
+                            print(f"[Кадр {frame_idx}] {best_plate}: пропущен как укороченный вариант недавнего номера")
+                        continue
+
                     last_sent = sent_cache.get((CAMERA_ID, best_plate))
                     if last_sent is not None and (now_ts - last_sent) < DEDUP_TTL_SECONDS:
                         if args.debug:
                             print(f"[Кадр {frame_idx}] {best_plate}: дубль в пределах {DEDUP_TTL_SECONDS}с")
-                        continue
-
-                    if is_truncated_of_recent(best_plate, sent_cache, now_ts, DEDUP_TTL_SECONDS):
-                        if args.debug:
-                            print(f"[Кадр {frame_idx}] {best_plate}: пропущен как укороченный вариант недавнего номера")
                         continue
 
                     confirmed, hit_count = record_and_confirm(
@@ -314,7 +313,7 @@ def main() -> None:
                     if not confirmed:
                         if args.debug:
                             print(f"[Кадр {frame_idx}] {best_plate}: подтверждение {hit_count}/{args.hits}")
-                        continue    
+                        continue
 
                     payload = {
                         "timestamp": datetime.now().isoformat(),
