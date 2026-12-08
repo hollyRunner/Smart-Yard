@@ -235,7 +235,7 @@ class Publisher:
             blocked_connection_timeout=30,
         )
         self.connection = pika.BlockingConnection(params)
-        self.channel = self.connection.channel()
+        self.channel = self.connection.channel()    
         self.channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
 
     def close(self) -> None:
