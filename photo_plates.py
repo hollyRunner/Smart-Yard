@@ -45,10 +45,6 @@ REGIONS_3 = {
     "777", "797", "799", "977",
 }
 
-CN_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵青藏川宁琼港澳挂"
-CN_PLATE_RE = re.compile(rf"[{CN_PROVINCES}][A-Z][A-Z0-9]{{5}}")
-CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-
 
 def valid_region(region: str) -> bool:
     return region in REGIONS_2 or region in REGIONS_3
@@ -72,19 +68,12 @@ def fix_ru_window(s: str) -> str | None:
 
 def find_ru_plate(text: str) -> str | None:
     s = re.sub(r"[^A-Z0-9А-Я]", "", text.upper().translate(LAT_TO_RU))
-    for i in range(len(s)):
-        for n in (9, 8):
-            if i + n <= len(s):
-                fixed = fix_ru_window(s[i:i + n])
-                if fixed and valid_region(fixed[6:]):
-                    return fixed
+    for n in (9, 8):
+        for i in range(len(s) - n + 1):
+            fixed = fix_ru_window(s[i:i + n])
+            if fixed and valid_region(fixed[6:]):
+                return fixed
     return None
-
-
-def find_cn_plate(text: str) -> str | None:
-    cleaned = re.sub(r"[\s·•.\-_/]+", "", text.upper())
-    match = CN_PLATE_RE.search(cleaned)
-    return match.group(0) if match else None
 
 
 def extract_plates(result) -> list[dict]:
@@ -99,37 +88,40 @@ def extract_plates(result) -> list[dict]:
             "score": float(score),
         })
 
+    items.sort(key=lambda it: it["x"])
     candidates = [(it["text"], it["score"], it["text"]) for it in items]
-    for a in items:
-        for b in items:
-            if a is b or a["x"] >= b["x"]:
-                continue
-            if abs(a["cy"] - b["cy"]) < max(a["h"], b["h"]):
-                candidates.append((
-                    a["text"] + b["text"],
-                    min(a["score"], b["score"]),
-                    f"{a['text']} + {b['text']}",
-                ))
+    for i in range(len(items)):
+        a = items[i]
+        merged_text = a["text"]
+        merged_score = a["score"]
+        merged_raw = a["text"]
+        for j in range(i + 1, len(items)):
+            b = items[j]
+            if abs(a["cy"] - b["cy"]) < max(a["h"], b["h"]) * 1.2:
+                merged_text += b["text"]
+                merged_score = min(merged_score, b["score"])
+                merged_raw += f" + {b['text']}"
+                candidates.append((merged_text, merged_score, merged_raw))
 
     found: dict[str, dict] = {}
     for text, score, raw in candidates:
         plate = find_ru_plate(text)
-        country = "RU"
-        if not plate:
-            plate = find_cn_plate(text)
-            country = "CN"
         if not plate:
             continue
         current = found.get(plate)
         if current is None or score > current["score"]:
             found[plate] = {
                 "plate": plate,
-                "country": country,
+                "country": "RU",
                 "raw": raw,
                 "score": round(score, 2),
             }
 
-    return sorted(found.values(), key=lambda p: p["score"], reverse=True)
+    return sorted(
+        found.values(),
+        key=lambda p: (len(p["plate"]), p["score"]),
+        reverse=True,
+    )
 
 
 def enhance_image(img):
@@ -159,8 +151,6 @@ def recognize(engine, image_bytes: bytes) -> list[dict]:
 
 def normalize_expected(plate: str) -> str:
     s = re.sub(r"[\s·•.\-_/]+", "", plate.upper())
-    if CJK_RE.search(s):
-        return s
     return s.translate(LAT_TO_RU)
 
 
@@ -235,7 +225,7 @@ class Publisher:
             blocked_connection_timeout=30,
         )
         self.connection = pika.BlockingConnection(params)
-        self.channel = self.connection.channel()    
+        self.channel = self.connection.channel()
         self.channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
 
     def close(self) -> None:
