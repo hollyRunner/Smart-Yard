@@ -14,3 +14,7 @@ plates/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# не
+index.html
+web_server.py

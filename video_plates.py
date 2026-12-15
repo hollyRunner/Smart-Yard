@@ -8,14 +8,16 @@ import cv2
 import pika
 from rapidocr_onnxruntime import RapidOCR
 
-CAMERA_ID = "video_cam_1"
-DEDUP_TTL_SECONDS = 30
-PROCESS_EVERY_N_FRAMES = 12
+# --- Настройки видеопотока, подтверждения и дедупликации ---
+CAMERA_ID = "video_cam_1"           # Идентификатор камеры для отправки в 1С
+DEDUP_TTL_SECONDS = 30              # Запрет повторной отправки одного номера в течение N секунд
+PROCESS_EVERY_N_FRAMES = 12         # Пропускаем кадры: отправляем в OCR каждый 12-й кадр
 
-CONFIRM_HITS = 2
-CONFIRM_WINDOW_SECONDS = 8.0
-MIN_SCORE = 0.65
+CONFIRM_HITS = 2                    # Сколько раз номер должен попасться, чтобы подтвердиться
+CONFIRM_WINDOW_SECONDS = 8.0        # Окно времени (в секундах) для набора CONFIRM_HITS
+MIN_SCORE = 0.65                    # Минимальный порог уверенности OCR (от 0.0 до 1.0)
 
+# --- Настройки подключения к RabbitMQ ---
 RABBIT_HOST = "localhost"
 RABBIT_PORT = 5672
 RABBIT_VHOST = "/"
@@ -23,6 +25,7 @@ RABBIT_USER = "guest"
 RABBIT_PASS = "guest"
 RABBIT_QUEUE = "yard.plates"
 
+# --- Правила российских номеров и автоисправление опечаток OCR ---
 RU_LETTERS = "АВЕКМНОРСТУХ"
 LAT_TO_RU = str.maketrans({
     "A": "А", "B": "В", "E": "Е", "K": "К", "M": "М",
@@ -43,10 +46,12 @@ REGIONS_3 = {
 
 
 def valid_region(region: str) -> bool:
+    """Проверяет, есть ли код региона в списке допустимых регионов РФ."""
     return region in REGIONS_2 or region in REGIONS_3
 
 
 def fix_ru_window(s: str) -> str | None:
+    """Проверяет окно из 8 или 9 символов по маске РФ-номера и подменяет перепутанные буквы/цифры."""
     tpl = "LDDDLL" + "D" * (len(s) - 6)
     out = []
     for ch, t in zip(s, tpl):
@@ -63,6 +68,7 @@ def fix_ru_window(s: str) -> str | None:
 
 
 def find_ru_plate(text: str) -> str | None:
+    """Ищет в строке распознанного текста валидный российский номер (сначала 9-значный, затем 8-значный)."""
     s = re.sub(r"[^A-Z0-9А-Я]", "", text.upper().translate(LAT_TO_RU))
     for n in (9, 8):
         for i in range(len(s) - n + 1):
@@ -73,6 +79,7 @@ def find_ru_plate(text: str) -> str | None:
 
 
 def extract_plates(result, min_score: float = MIN_SCORE) -> list[dict]:
+    """Отбирает блоки OCR с достаточным score, склеивает соседние на одной строке и извлекает номера."""
     items = []
     for box, text, score in result:
         sc = float(score)
@@ -125,6 +132,7 @@ def extract_plates(result, min_score: float = MIN_SCORE) -> list[dict]:
 
 
 def enhance_frame(img):
+    """Увеличивает кадр (если меньше 1200 px) и усиливает контраст яркости через CLAHE."""
     h, w = img.shape[:2]
     longest = max(h, w)
     if longest < 1200:
@@ -138,6 +146,10 @@ def enhance_frame(img):
 
 
 def recognize_frame(engine, frame, min_score: float = MIN_SCORE, use_enhance: bool = False) -> tuple[list[dict], list[str]]:
+    """
+    Считывает текст с текущего кадра (numpy-массив `frame`) через RapidOCR;
+    при флаге `--enhance` и пустом результате повторяет на улучшенном кадре.
+    """
     result, _ = engine(frame)
     raw_texts = [str(x[1]) for x in (result or [])]
     plates = extract_plates(result, min_score=min_score) if result else []
@@ -159,6 +171,7 @@ def is_truncated_of_recent(
     now_ts: float,
     ttl: float,
 ) -> bool:
+    """Отсекает укороченный вариант номера, если более длинный номер с тем же началом уже уходил."""
     if len(plate) < 8:
         return False
     prefix6 = plate[:6]
@@ -178,6 +191,7 @@ def record_and_confirm(
     required_hits: int,
     window_sec: float,
 ) -> tuple[bool, int]:
+    """Сохраняет попадание номера в скользящее окно и проверяет, набрано ли нужное число хитов."""
     key = (camera_id, plate)
     timestamps = [t for t in hits_cache.get(key, []) if (now_ts - t) <= window_sec]
     timestamps.append(now_ts)
@@ -187,6 +201,8 @@ def record_and_confirm(
 
 
 class Publisher:
+    """Отправляет подтверждённые события в RabbitMQ."""
+
     def __init__(self) -> None:
         self.connection = None
         self.channel = None
@@ -242,6 +258,7 @@ class Publisher:
 
 
 def main() -> None:
+    """Открывает видеоисточник, по очереди считывает кадры и отправляет подтверждённые номера."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", default=r"C:\plates\test.mp4")
     parser.add_argument("--show", action="store_true")
@@ -251,6 +268,7 @@ def main() -> None:
     parser.add_argument("--hits", type=int, default=CONFIRM_HITS)
     args = parser.parse_args()
 
+    # Если передан только номер (например "0" или "1") — открывает веб-камеру, иначе файл/поток
     source = int(args.source) if args.source.isdigit() else args.source
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
@@ -270,12 +288,14 @@ def main() -> None:
     )
     try:
         while True:
+            # Считывает следующий кадр из видео или камеры
             ok, frame = cap.read()
             if not ok:
                 print(f"Видео завершено. Всего кадров: {frame_idx}, отправлено в очередь: {sent}.")
                 break
 
             frame_idx += 1
+            # Распознаёт не каждый кадр, а каждый PROCESS_EVERY_N_FRAMES-й для экономии ресурсов
             if frame_idx % PROCESS_EVERY_N_FRAMES == 0:
                 plates, raw_texts = recognize_frame(
                     engine,
@@ -325,6 +345,8 @@ def main() -> None:
                         "plates_detected": [p["plate"] for p in plates],
                         "plates_details": plates,
                     }
+                with open(r"C:\plates\events.jsonl", "a", encoding="utf-8") as f:
+                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
                     if publisher.publish(payload):
                         sent_cache[(CAMERA_ID, best_plate)] = now_ts
                         hits_cache.pop((CAMERA_ID, best_plate), None)

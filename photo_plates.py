@@ -15,6 +15,7 @@ PLATES_DIR = Path(r"C:\plates")
 DONE_DIR = PLATES_DIR / "done"
 ERROR_DIR = PLATES_DIR / "errors"
 EXPECTED_FILE = PLATES_DIR / "expected.csv"
+EVENTS_FILE = PLATES_DIR / "events.jsonl"
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 CAMERA_ID = "test_cam_1"
 POLL_SECONDS = 2
@@ -25,7 +26,10 @@ RABBIT_PORT = 5672
 RABBIT_VHOST = "/"
 RABBIT_USER = "guest"
 RABBIT_PASS = "guest"
+RABBIT_EXCHANGE = "yard.events"
 RABBIT_QUEUE = "yard.plates"
+RABBIT_BINDING_KEY = "plates.#"
+RABBIT_ROUTING_KEY = f"plates.photo.{CAMERA_ID}"
 
 RU_LETTERS = "АВЕКМНОРСТУХ"
 LAT_TO_RU = str.maketrans({
@@ -138,10 +142,13 @@ def enhance_image(img):
 
 
 def recognize(engine, image_bytes: bytes) -> list[dict]:
+    # 1. Считываем текст напрямую из байтов фото через RapidOCR
     result, _ = engine(image_bytes)
     plates = extract_plates(result) if result else []
     if plates:
         return plates
+
+    # 2. Если номер не нашёлся — декодируем фото в массив OpenCV и пробуем повторно после улучшения
     img = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return []
@@ -210,6 +217,12 @@ def unique_path(folder: Path, name: str) -> Path:
     return folder / f"{target.stem}_{stamp}{target.suffix}"
 
 
+def append_event_log(payload: dict) -> None:
+    EVENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(EVENTS_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
 class Publisher:
     def __init__(self) -> None:
         self.connection = None
@@ -226,7 +239,17 @@ class Publisher:
         )
         self.connection = pika.BlockingConnection(params)
         self.channel = self.connection.channel()
+        self.channel.exchange_declare(
+            exchange=RABBIT_EXCHANGE,
+            exchange_type="topic",
+            durable=True,
+        )
         self.channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
+        self.channel.queue_bind(
+            exchange=RABBIT_EXCHANGE,
+            queue=RABBIT_QUEUE,
+            routing_key=RABBIT_BINDING_KEY,
+        )
 
     def close(self) -> None:
         try:
@@ -237,7 +260,7 @@ class Publisher:
         self.connection = None
         self.channel = None
 
-    def publish(self, payload: dict) -> bool:
+    def publish(self, payload: dict, routing_key: str = RABBIT_ROUTING_KEY) -> bool:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         for _ in range(2):
             try:
@@ -249,8 +272,8 @@ class Publisher:
                 ):
                     self.connect()
                 self.channel.basic_publish(
-                    exchange="",
-                    routing_key=RABBIT_QUEUE,
+                    exchange=RABBIT_EXCHANGE,
+                    routing_key=routing_key,
                     body=body,
                     properties=pika.BasicProperties(
                         delivery_mode=2,
@@ -275,6 +298,7 @@ class Publisher:
 
 def process_file(path: Path, engine, publisher: Publisher, cache: dict,
                  expected: dict[str, str], stats: dict) -> bool:
+    # Читаем файл фото с диска в байты и запускаем распознавание
     image_bytes = path.read_bytes()
     plates = recognize(engine, image_bytes)
     best = plates[0] if plates else None
@@ -299,7 +323,9 @@ def process_file(path: Path, engine, publisher: Publisher, cache: dict,
         "plates_details": plates,
     }
 
-    if not publisher.publish(payload):
+    append_event_log(payload)
+
+    if not publisher.publish(payload, routing_key=f"plates.photo.{CAMERA_ID}"):
         print(f"{path.name}: RabbitMQ недоступен, повторю позже")
         return False
 
@@ -312,6 +338,7 @@ def process_file(path: Path, engine, publisher: Publisher, cache: dict,
 
 
 def pending_images() -> list[Path]:
+    # Ищем в PLATES_DIR только файлы с нужным расширением фото
     return sorted(
         p for p in PLATES_DIR.iterdir()
         if p.is_file() and p.suffix.lower() in EXTENSIONS
@@ -347,8 +374,10 @@ def main() -> None:
 
     try:
         while True:
+            # Перебираем найденные фото в папке
             for path in pending_images():
                 try:
+                    # Проверяем размер файла, чтобы не прочитать фото, которое ещё копируется в папку
                     size = path.stat().st_size
                 except OSError:
                     continue
@@ -356,6 +385,7 @@ def main() -> None:
                     sizes[path] = size
                     continue
                 try:
+                    # Считываем и обрабатываем фото
                     finished = process_file(path, engine, publisher, cache, expected, stats)
                 except OSError as exc:
                     print(f"[ОШИБКА ДОСТУПА] {path.name}: {exc}")

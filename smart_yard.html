@@ -1,0 +1,1412 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart-Yard — АРМ управления двором</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    body {
+      background-color: #f4f5f7;
+      color: #1f2937;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#f4f5f7] text-[#1f2937] antialiased">
+  <!-- Верхняя панель навигации АРМ -->
+  <header class="bg-white border-b border-gray-200 sticky top-0 z-30">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-[#ea580c] text-white font-bold text-sm flex items-center justify-center shrink-0">
+          SY
+        </div>
+        <div class="flex items-center gap-2 text-sm truncate">
+          <span class="font-semibold text-gray-900">Smart-Yard</span>
+          <span class="text-gray-300">/</span>
+          <span id="breadcrumbLabel" class="text-gray-600 truncate">Ядро модулей</span>
+        </div>
+      </div>
+
+      <!-- Переключатель экранов и быстрые действия -->
+      <nav class="flex items-center gap-1.5 sm:gap-2 shrink-0" aria-label="Навигация">
+        <button
+          id="navModulesBtn"
+          type="button"
+          onclick="switchView('modules')"
+          class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-[#ea580c] text-white"
+        >
+          Модули
+        </button>
+        <button
+          id="navArmBtn"
+          type="button"
+          onclick="switchView('arm')"
+          class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200"
+        >
+          АРМ и журнал
+        </button>
+        <button
+          type="button"
+          onclick="openTesterModal()"
+          class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-[#ea580c]/30 bg-orange-50 text-[#c2410c] hover:bg-orange-100 transition cursor-pointer"
+        >
+          Симулятор / RabbitMQ
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Уведомление / статус-баннер (вместо alert) -->
+  <div id="toastBar" class="hidden fixed top-16 right-4 z-50 max-w-md w-full bg-white border border-gray-200 shadow-lg rounded-xl p-3.5 flex items-start justify-between gap-3">
+    <div class="flex items-start gap-2.5 text-sm">
+      <span id="toastDot" class="w-2.5 h-2.5 rounded-full bg-[#ea580c] mt-1.5 shrink-0"></span>
+      <span id="toastText" class="text-gray-800 leading-snug"></span>
+    </div>
+    <button type="button" onclick="hideToast()" class="text-gray-400 hover:text-gray-700 text-xs font-semibold px-1.5 py-0.5 rounded cursor-pointer">
+      ✕
+    </button>
+  </div>
+
+  <!-- Основной контент -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 pb-20">
+    <!-- =================================================================== -->
+    <!-- ЭКРАН 1: ГЛАВНАЯ ПАНЕЛЬ МОДУЛЕЙ SMART-YARD (В СТИЛЕ ПЕРВОГО ФОТО)  -->
+    <!-- =================================================================== -->
+    <section id="modulesView" class="space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="w-1 h-6 rounded-full bg-[#ea580c]"></span>
+          <h1 class="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">Ядро платформы Smart-Yard</h1>
+        </div>
+        <p class="text-xs sm:text-sm text-gray-500">
+          Распознавание ГРЗ РФ (RapidOCR) · Очередь <code class="bg-gray-200/80 px-1.5 py-0.5 rounded text-gray-800">yard.plates</code> · Журнал 1С
+        </p>
+      </div>
+
+      <!-- Сетка карточек модулей -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        <!-- Модуль 1: Управление двором -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              У
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Управление двором</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Контроль въезда и выезда транспорта, сверка с белым списком, фиксация проездов и быстрый разбор спорных машин.
+            </p>
+            <div class="mt-3">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-50 text-[#c2410c] border border-orange-200/70">
+                Активен · АРМ
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="switchView('arm')"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Открыть
+            </button>
+            <span id="modYardSummary" class="text-xs text-gray-400 tabular-nums"></span>
+          </div>
+        </div>
+
+        <!-- Модуль 2: Распознавание номеров -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              Р
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Распознавание номеров</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Скрипты <code class="text-gray-700">video_plates.py</code> и наблюдения за <code class="text-gray-700">C:\plates</code>: валидация ГРЗ РФ, дедупликация TTL и порог score.
+            </p>
+            <div class="mt-3">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                Только номера РФ
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="openTesterModal('sim')"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Симулятор
+            </button>
+            <span id="modOcrSummary" class="text-xs text-gray-400 tabular-nums"></span>
+          </div>
+        </div>
+
+        <!-- Модуль 3: Очередь RabbitMQ yard.plates -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              Q
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Очередь RabbitMQ yard.plates</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Буфер JSON-событий между распознаванием и 1С. Чтение через HTTP API <code class="text-gray-700">localhost:15672</code> или загрузка пакета вручную.
+            </p>
+            <div class="mt-3">
+              <span id="modQueueBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200">
+                Ready: 0
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="pullFromRabbitOrDemo()"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Прочитать очередь
+            </button>
+            <button
+              type="button"
+              onclick="openTesterModal('json')"
+              class="text-xs font-medium text-[#c2410c] hover:underline cursor-pointer"
+            >
+              Загрузить JSON
+            </button>
+          </div>
+        </div>
+
+        <!-- Модуль 4: Журнал проездов 1С -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              Ж
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Журнал проездов 1С</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Регистр сведений <code class="text-gray-700">ЖурналПроездов</code>: время, камера, фото/кадр, номер, уверенность OCR и статус доступа.
+            </p>
+            <div class="mt-3">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-50 text-[#c2410c] border border-orange-200/70">
+                1С:Предприятие
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="switchView('arm')"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Открыть журнал
+            </button>
+            <span id="modLogCount" class="text-xs text-gray-400 tabular-nums"></span>
+          </div>
+        </div>
+
+        <!-- Модуль 5: Белый список -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              Б
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Белый список</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Справочник разрешённых номеров (<code class="text-gray-700">whitelist.txt</code> и справочник 1С). Автоматически пересчитывает статусы проездов.
+            </p>
+            <div class="mt-3">
+              <span id="modWhitelistBadge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                Номеров: 0
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="openWhitelistModal()"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Управлять
+            </button>
+            <span class="text-xs text-gray-400">Авто-статус</span>
+          </div>
+        </div>
+
+        <!-- Модуль 6: Настройки камер и источников -->
+        <div class="bg-white rounded-xl border border-gray-200/90 p-5 shadow-xs hover:border-orange-300 transition flex flex-col justify-between">
+          <div>
+            <div class="w-9 h-9 rounded-lg bg-orange-100 text-[#ea580c] font-bold text-sm flex items-center justify-center mb-3.5">
+              К
+            </div>
+            <h2 class="text-base font-semibold text-gray-900">Настройки камер и источников</h2>
+            <p class="text-sm text-gray-500 mt-1 leading-relaxed">
+              Параметры источников: папка <code class="text-gray-700">C:\plates</code> + <code class="text-gray-700">done</code>, видеопотоки, порог <code class="text-gray-700">min_score</code>, хиты подтверждения и TTL.
+            </p>
+            <div class="mt-3">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700 border border-gray-200">
+                Видео + Фото
+              </span>
+            </div>
+          </div>
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onclick="openSettingsModal()"
+              class="px-4 py-1.5 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Настроить
+            </button>
+            <span id="modSettingsSummary" class="text-xs text-gray-400 tabular-nums"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Нижняя широкая карточка (в стиле блока «База данных» на первом фото) -->
+      <div class="bg-white rounded-xl border border-gray-200/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+          <div class="w-10 h-10 rounded-lg bg-gray-100 text-gray-700 font-semibold text-xs flex items-center justify-center shrink-0">
+            1С/MQ
+          </div>
+          <div>
+            <div class="text-sm font-semibold text-gray-900">Интеграция 1С:Предприятие и RabbitMQ</div>
+            <div class="text-xs sm:text-sm text-gray-500">
+              Очередь <code class="text-gray-700">yard.plates</code>, HTTP Management API <code class="text-gray-700">localhost:15672</code> и регистр <code class="text-gray-700">ЖурналПроездов</code>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2.5 self-end sm:self-center">
+          <span id="dbCardStatus" class="px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+            Подключено (демо/локально)
+          </span>
+          <button
+            type="button"
+            onclick="switchView('arm')"
+            class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition cursor-pointer"
+          >
+            Перейти в АРМ
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- ЭКРАН 2: АРМ УПРАВЛЕНИЯ ДВОРОМ И ЖУРНАЛ ПРОЕЗДОВ (ВТОРОЙ ЭКРАН)  -->
+    <!-- =================================================================== -->
+    <section id="armView" class="hidden space-y-4">
+      <!-- Блок KPI-счётчиков вверху (в стиле второго фото) -->
+      <div class="bg-white rounded-xl border border-gray-200/90 p-4 sm:p-5">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 divide-y lg:divide-y-0 lg:divide-x divide-gray-100">
+          <div class="pt-2 lg:pt-0">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Всего событий</div>
+            <div id="kpiTotal" class="text-2xl sm:text-3xl font-bold text-gray-900 mt-1 tabular-nums">0</div>
+          </div>
+          <div class="pt-3 lg:pt-0 lg:pl-6">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">В очереди Ready</div>
+            <div id="kpiReady" class="text-2xl sm:text-3xl font-bold text-[#ea580c] mt-1 tabular-nums">0</div>
+          </div>
+          <div class="pt-3 lg:pt-0 lg:pl-6">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Свои</div>
+            <div id="kpiAllowed" class="text-2xl sm:text-3xl font-bold text-emerald-600 mt-1 tabular-nums">0</div>
+          </div>
+          <div class="pt-3 lg:pt-0 lg:pl-6">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Чужие</div>
+            <div id="kpiStrangers" class="text-2xl sm:text-3xl font-bold text-rose-600 mt-1 tabular-nums">0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Строка фильтров и быстрых действий -->
+      <div class="bg-white rounded-xl border border-gray-200/90 p-3.5 sm:p-4 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+          <!-- Поиск по номеру или камере -->
+          <div class="lg:col-span-4 relative">
+            <input
+              id="filterSearch"
+              type="text"
+              oninput="renderTable()"
+              placeholder="Поиск по номеру (А123ВС77) или камере..."
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#ea580c]"
+            />
+          </div>
+
+          <!-- Фильтр по статусу -->
+          <div class="lg:col-span-3">
+            <select
+              id="filterStatus"
+              onchange="renderTable()"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:border-[#ea580c] cursor-pointer"
+            >
+              <option value="ALL">Все статусы</option>
+              <option value="ALLOWED">Свой — въезд разрешён</option>
+              <option value="STRANGER">Чужой — проверить охране</option>
+            </select>
+          </div>
+
+          <!-- Фильтр по источнику: фото или видео -->
+          <div class="lg:col-span-2">
+            <select
+              id="filterSourceType"
+              onchange="renderTable()"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:border-[#ea580c] cursor-pointer"
+            >
+              <option value="ALL">Фото и видео</option>
+              <option value="PHOTO">Только фото</option>
+              <option value="VIDEO">Только видео</option>
+            </select>
+          </div>
+
+          <!-- Сортировка -->
+          <div class="lg:col-span-3">
+            <select
+              id="filterSort"
+              onchange="renderTable()"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-800 focus:outline-none focus:border-[#ea580c] cursor-pointer"
+            >
+              <option value="TIME_DESC">Сначала новые проезды</option>
+              <option value="TIME_ASC">Сначала старые проезды</option>
+              <option value="SCORE_DESC">Уверенность OCR: по убыванию</option>
+              <option value="PLATE_ASC">Номер: А → Я</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gray-100">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onclick="pullFromRabbitOrDemo()"
+              class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Прочитать из очереди
+            </button>
+            <button
+              type="button"
+              onclick="openTesterModal('sim')"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition cursor-pointer"
+            >
+              + Тестовый проезд
+            </button>
+            <button
+              type="button"
+              onclick="openWhitelistModal()"
+              class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition cursor-pointer"
+            >
+              Белый список (<span id="armWhitelistCount">0</span>)
+            </button>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-gray-500">
+            <span id="filteredCountLabel" class="tabular-nums">Показано: 0</span>
+            <button type="button" onclick="resetFilters()" class="text-[#c2410c] hover:underline font-medium cursor-pointer">
+              Сбросить фильтры
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Таблица журнала проездов -->
+      <div class="bg-white rounded-xl border border-gray-200/90 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-gray-50/90 border-b border-gray-200 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <th class="py-3 px-4">Время</th>
+                <th class="py-3 px-4">Номер РФ</th>
+                <th class="py-3 px-4">Уверенность OCR</th>
+                <th class="py-3 px-4">Камера и источник / кадр</th>
+                <th class="py-3 px-4">Статус</th>
+                <th class="py-3 px-4 text-right">Действие</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTableBody" class="divide-y divide-gray-100 text-sm">
+              <!-- Строки рендерятся через JS -->
+            </tbody>
+          </table>
+        </div>
+        <div id="emptyStateBox" class="hidden py-12 px-4 text-center">
+          <p class="text-sm font-medium text-gray-700">Нет событий, подходящих под выбранные фильтры</p>
+          <p class="text-xs text-gray-400 mt-1">Измените параметры поиска или добавьте тестовый проезд / прочитайте очередь.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =================================================================== -->
+  <!-- НИЖНЯЯ ПОЛОСА СТАТУСА «БРОКЕР И 1С»                                -->
+  <!-- =================================================================== -->
+  <footer class="fixed bottom-0 inset-x-0 bg-white border-t border-gray-200 z-30">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 h-11 flex items-center justify-between gap-4 text-xs">
+      <div class="flex items-center gap-4 min-w-0 overflow-x-auto">
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="font-semibold text-gray-700">Брокер и 1С:</span>
+          <span id="footerBrokerDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="footerBrokerText" class="text-gray-600 truncate">RabbitMQ (демо-резерв) · 1С ЖурналПроездов</span>
+        </div>
+        <span class="hidden md:inline text-gray-300">|</span>
+        <span id="footerQueueInfo" class="hidden md:inline text-gray-500 tabular-nums">
+          Очередь yard.plates — Ready: 0
+        </span>
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <button
+          type="button"
+          onclick="checkRabbitStatus(true)"
+          class="text-[#c2410c] hover:underline font-medium cursor-pointer"
+        >
+          Проверить 15672
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- =================================================================== -->
+  <!-- МОДАЛЬНОЕ ОКНО: СИМУЛЯТОР / ЗАГРУЗКА JSON / RABBITMQ HTTP API        -->
+  <!-- =================================================================== -->
+  <div id="testerModal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-gray-200 max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-5 shadow-xl">
+      <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="text-lg font-bold text-gray-900">Симулятор и тестер событий</h3>
+          <p class="text-xs text-gray-500 mt-0.5">Добавление проезда, импорт JSON или опрос RabbitMQ HTTP API (localhost:15672)</p>
+        </div>
+        <button type="button" onclick="closeModal('testerModal')" class="text-gray-400 hover:text-gray-700 text-lg px-2 py-1 rounded cursor-pointer">✕</button>
+      </div>
+
+      <!-- Вкладки внутри модалки -->
+      <div class="flex gap-2 border-b border-gray-100 pb-2">
+        <button id="tabSimBtn" type="button" onclick="setTesterTab('sim')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#ea580c] text-white cursor-pointer">
+          Тестовый проезд
+        </button>
+        <button id="tabJsonBtn" type="button" onclick="setTesterTab('json')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer">
+          JSON / RabbitMQ API
+        </button>
+      </div>
+
+      <!-- Вкладка 1: Конструктор тестового проезда -->
+      <div id="tabSimPanel" class="space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Госномер РФ</label>
+            <input
+              id="simPlateInput"
+              type="text"
+              value="А777АА77"
+              placeholder="Например: М123ОР199"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 uppercase focus:outline-none focus:border-[#ea580c]"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Уверенность OCR (0.00 – 1.00)</label>
+            <input
+              id="simScoreInput"
+              type="number"
+              step="0.01"
+              min="0"
+              max="1"
+              value="0.93"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 tabular-nums focus:outline-none focus:border-[#ea580c]"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Камера</label>
+            <select id="simCameraInput" class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:border-[#ea580c]">
+              <option value="video_cam_1">video_cam_1 (въезд, видео)</option>
+              <option value="test_cam_1">test_cam_1 (папка C:\plates)</option>
+              <option value="gate_exit_cam">gate_exit_cam (выезд)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Тип источника</label>
+            <select id="simSourceTypeInput" class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white focus:outline-none focus:border-[#ea580c]">
+              <option value="VIDEO">Видеопоток / файл (.mp4)</option>
+              <option value="PHOTO">Фото из папки (C:\plates\done)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">Источник / путь или номер кадра</label>
+          <input
+            id="simSourceRefInput"
+            type="text"
+            value="C:\plates\test.mp4#frame_144"
+            class="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:border-[#ea580c]"
+          />
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <div class="flex gap-2">
+            <button
+              type="button"
+              onclick="submitSimulatedEvent(false)"
+              class="px-4 py-2 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+            >
+              Записать в журнал 1С
+            </button>
+            <button
+              type="button"
+              onclick="submitSimulatedEvent(true)"
+              class="px-4 py-2 rounded-lg text-sm font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition cursor-pointer"
+            >
+              Положить в очередь Ready
+            </button>
+          </div>
+          <button
+            type="button"
+            onclick="addBatchDemoEvents()"
+            class="text-xs font-medium text-[#c2410c] hover:underline cursor-pointer"
+          >
+            + Добавить пачку из 5 событий
+          </button>
+        </div>
+      </div>
+
+      <!-- Вкладка 2: JSON и RabbitMQ HTTP API -->
+      <div id="tabJsonPanel" class="hidden space-y-4">
+        <div class="bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-600 space-y-1">
+          <div class="font-semibold text-gray-800">Опрос RabbitMQ Management API</div>
+          <div>URL: <code class="text-gray-800">http://localhost:15672/api/queues/%2F/yard.plates/get</code> (логин/пароль по умолчанию: <code class="text-gray-800">guest / guest</code>).</div>
+          <div>Если брокер недоступен или браузер блокирует CORS — автоматически используется безопасный локальный/демо-режим без ошибок в интерфейсе.</div>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onclick="pullFromRabbitOrDemo()"
+            class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+          >
+            Прочитать из RabbitMQ (или демо)
+          </button>
+          <button
+            type="button"
+            onclick="fillSampleJson()"
+            class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition cursor-pointer"
+          >
+            Подставить пример JSON
+          </button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">JSON события или массив событий</label>
+          <textarea
+            id="jsonPayloadTextarea"
+            rows="7"
+            class="w-full px-3 py-2 text-xs font-mono rounded-lg border border-gray-300 bg-gray-50 focus:bg-white focus:outline-none focus:border-[#ea580c]"
+            placeholder='{"timestamp":"2026-12-11T09:15:00","camera_id":"test_cam_1","image":"C:\\plates\\done\\cam1.jpg","best_plate":"Е555КХ77","best_country":"RU","best_score":0.94}'
+          ></textarea>
+        </div>
+
+        <div class="flex justify-end">
+          <button
+            type="button"
+            onclick="importJsonEvents()"
+            class="px-4 py-2 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer"
+          >
+            Импортировать JSON в журнал
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- МОДАЛЬНОЕ ОКНО: БЕЛЫЙ СПИСОК                                      -->
+  <!-- =================================================================== -->
+  <div id="whitelistModal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-gray-200 max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="text-lg font-bold text-gray-900">Белый список (справочник 1С)</h3>
+          <p class="text-xs text-gray-500 mt-0.5">Номера из списка получают статус «Свой — въезд разрешён»</p>
+        </div>
+        <button type="button" onclick="closeModal('whitelistModal')" class="text-gray-400 hover:text-gray-700 text-lg px-2 py-1 rounded cursor-pointer">✕</button>
+      </div>
+
+      <form onsubmit="handleAddWhitelistForm(event)" class="flex gap-2">
+        <input
+          id="whitelistNewInput"
+          type="text"
+          placeholder="Введите номер, например А123ВС77"
+          class="flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 uppercase focus:outline-none focus:border-[#ea580c]"
+        />
+        <button
+          type="submit"
+          class="px-4 py-2 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer shrink-0"
+        >
+          Добавить
+        </button>
+      </form>
+
+      <div id="whitelistChips" class="flex flex-wrap gap-2 max-h-52 overflow-y-auto pt-1">
+        <!-- Элементы белого списка -->
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- МОДАЛЬНОЕ ОКНО: НАСТРОЙКИ КАМЕР И ИСТОЧНИКОВ                        -->
+  <!-- =================================================================== -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-gray-200 max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="text-lg font-bold text-gray-900">Настройки камер и источников</h3>
+          <p class="text-xs text-gray-500 mt-0.5">Параметры распознавания и подключения к RabbitMQ</p>
+        </div>
+        <button type="button" onclick="closeModal('settingsModal')" class="text-gray-400 hover:text-gray-700 text-lg px-2 py-1 rounded cursor-pointer">✕</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">Порог MIN_SCORE</label>
+          <input id="cfgMinScore" type="number" step="0.05" min="0.1" max="1" class="w-full px-3 py-2 rounded-lg border border-gray-300 tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">Подтверждений (CONFIRM_HITS)</label>
+          <input id="cfgHits" type="number" min="1" max="10" class="w-full px-3 py-2 rounded-lg border border-gray-300 tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">Дедупликация TTL (сек)</label>
+          <input id="cfgTtl" type="number" min="1" max="600" class="w-full px-3 py-2 rounded-lg border border-gray-300 tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-700 mb-1">RabbitMQ HTTP API URL</label>
+          <input id="cfgRabbitUrl" type="text" class="w-full px-3 py-2 rounded-lg border border-gray-300" />
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal('settingsModal')" class="px-4 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50 cursor-pointer">
+          Отмена
+        </button>
+        <button type="button" onclick="saveSettingsModal()" class="px-4 py-2 rounded-lg text-sm font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white cursor-pointer">
+          Сохранить
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =======================================================================
+    // НОРМАЛИЗАЦИЯ НОМЕРА РФ (ЛАТИНИЦА -> КИРИЛЛИЦА, ЧИСТКА СИМВОЛОВ)
+    // =======================================================================
+    const LAT_TO_RU_MAP = {
+      A: 'А', B: 'В', E: 'Е', K: 'К', M: 'М',
+      H: 'Н', O: 'О', P: 'Р', C: 'С', T: 'Т',
+      Y: 'У', X: 'Х'
+    };
+
+    function normalizeRuPlate(raw) {
+      if (!raw) return '';
+      const upper = String(raw).toUpperCase().replace(/[^A-Z0-9А-Я]/g, '');
+      let out = '';
+      for (const ch of upper) {
+        out += LAT_TO_RU_MAP[ch] || ch;
+      }
+      return out.slice(0, 20);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatRuDateTime(isoOrDate) {
+      const d = isoOrDate ? new Date(isoOrDate) : new Date();
+      if (Number.isNaN(d.getTime())) return String(isoOrDate || '');
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    // =======================================================================
+    // СОСТОЯНИЕ ПРИЛОЖЕНИЯ (БЕЛЫЙ СПИСОК, ЖУРНАЛ, ОЧЕРЕДЬ READY, НАСТРОЙКИ)
+    // =======================================================================
+    const state = {
+      activeView: 'modules',
+      brokerLive: false,
+      brokerNote: 'RabbitMQ (демо-резерв) · 1С ЖурналПроездов',
+      settings: {
+        minScore: 0.65,
+        hits: 2,
+        ttl: 45,
+        rabbitUrl: 'http://localhost:15672/api/queues/%2F/yard.plates/get'
+      },
+      whitelist: ['А123ВС77', 'М777ММ199', 'К001ЕХ750'],
+      // Сообщения, ожидающие чтения из очереди yard.plates
+      readyQueue: [
+        {
+          timestamp: '2026-12-11T09:12:04',
+          camera_id: 'video_cam_1',
+          source_type: 'VIDEO',
+          image: 'C:\\plates\\test.mp4#frame_84',
+          best_plate: 'О406КМ70',
+          best_country: 'RU',
+          best_score: 0.91
+        },
+        {
+          timestamp: '2026-12-11T09:12:18',
+          camera_id: 'test_cam_1',
+          source_type: 'PHOTO',
+          image: 'C:\\plates\\done\\photo_008.jpg',
+          best_plate: 'Т850ХН35',
+          best_country: 'RU',
+          best_score: 0.88
+        }
+      ],
+      // Записи журнала проездов (в стиле регистра ЖурналПроездов 1С)
+      events: [
+        {
+          id: 1,
+          timestamp: '2026-12-11T09:05:11',
+          camera_id: 'video_cam_1',
+          source_type: 'VIDEO',
+          image: 'C:\\plates\\test.mp4#frame_36',
+          plate: 'А123ВС77',
+          score: 0.95
+        },
+        {
+          id: 2,
+          timestamp: '2026-12-11T09:06:40',
+          camera_id: 'test_cam_1',
+          source_type: 'PHOTO',
+          image: 'C:\\plates\\done\\img_01.jpg',
+          plate: 'Р636КЕ77',
+          score: 0.84
+        },
+        {
+          id: 3,
+          timestamp: '2026-12-11T09:08:02',
+          camera_id: 'video_cam_1',
+          source_type: 'VIDEO',
+          image: 'C:\\plates\\test.mp4#frame_60',
+          plate: 'М777ММ199',
+          score: 0.96
+        },
+        {
+          id: 4,
+          timestamp: '2026-12-11T09:09:55',
+          camera_id: 'test_cam_1',
+          source_type: 'PHOTO',
+          image: 'C:\\plates\\done\\img_04.jpg',
+          plate: 'С957ХР79',
+          score: 0.79
+        },
+        {
+          id: 5,
+          timestamp: '2026-12-11T09:11:19',
+          camera_id: 'video_cam_1',
+          source_type: 'VIDEO',
+          image: 'C:\\plates\\test.mp4#frame_72',
+          plate: 'К001ЕХ750',
+          score: 0.92
+        }
+      ]
+    };
+
+    // =======================================================================
+    // УВЕДОМЛЕНИЯ (TOAST) И ПЕРЕКЛЮЧЕНИЕ ЭКРАНОВ
+    // =======================================================================
+    let toastTimer = null;
+
+    function showToast(message, tone = 'info') {
+      const bar = document.getElementById('toastBar');
+      const dot = document.getElementById('toastDot');
+      const text = document.getElementById('toastText');
+      text.textContent = message;
+
+      dot.className = 'w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ' + (
+        tone === 'success' ? 'bg-emerald-500' :
+        tone === 'warn' ? 'bg-amber-500' : 'bg-[#ea580c]'
+      );
+
+      bar.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        bar.classList.add('hidden');
+      }, 4200);
+    }
+
+    function hideToast() {
+      document.getElementById('toastBar').classList.add('hidden');
+    }
+
+    function switchView(viewName) {
+      state.activeView = viewName;
+      const modulesView = document.getElementById('modulesView');
+      const armView = document.getElementById('armView');
+      const navModulesBtn = document.getElementById('navModulesBtn');
+      const navArmBtn = document.getElementById('navArmBtn');
+      const breadcrumb = document.getElementById('breadcrumbLabel');
+
+      if (viewName === 'arm') {
+        modulesView.classList.add('hidden');
+        armView.classList.remove('hidden');
+        navArmBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-[#ea580c] text-white';
+        navModulesBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200';
+        breadcrumb.textContent = 'АРМ управления двором и журнал проездов';
+      } else {
+        armView.classList.add('hidden');
+        modulesView.classList.remove('hidden');
+        navModulesBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-[#ea580c] text-white';
+        navArmBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200';
+        breadcrumb.textContent = 'Ядро модулей';
+      }
+      renderAll();
+    }
+
+    // =======================================================================
+    // ЛОГИКА СТАТУСА И БЕЛОГО СПИСКА
+    // =======================================================================
+    function isWhitelisted(plate) {
+      const norm = normalizeRuPlate(plate);
+      return Boolean(norm) && state.whitelist.includes(norm);
+    }
+
+    function getEventStatus(ev) {
+      if (!ev.plate) {
+        return { code: 'UNKNOWN', label: 'Номер не распознан', allowed: false };
+      }
+      if (isWhitelisted(ev.plate)) {
+        return { code: 'ALLOWED', label: 'Свой — въезд разрешён', allowed: true };
+      }
+      return { code: 'STRANGER', label: 'Чужой — проверить охране', allowed: false };
+    }
+
+    function addToWhitelist(rawPlate) {
+      const norm = normalizeRuPlate(rawPlate);
+      if (!norm) {
+        showToast('Введите корректный госномер перед добавлением в белый список.', 'warn');
+        return false;
+      }
+      if (state.whitelist.includes(norm)) {
+        showToast(`Номер ${norm} уже есть в белом списке.`, 'info');
+        return false;
+      }
+      state.whitelist.unshift(norm);
+      renderAll();
+      showToast(`Номер ${norm} добавлен в белый список. Статусы пересчитаны.`, 'success');
+      return true;
+    }
+
+    function removeFromWhitelist(plate) {
+      const norm = normalizeRuPlate(plate);
+      state.whitelist = state.whitelist.filter((item) => item !== norm);
+      renderAll();
+      showToast(`Номер ${norm} удалён из белого списка.`, 'info');
+    }
+
+    // =======================================================================
+    // ДОБАВЛЕНИЕ СОБЫТИЙ, ЗАГРУЗКА JSON И ОПРОС RABBITMQ HTTP API
+    // =======================================================================
+    function inferSourceType(ev) {
+      if (ev.source_type === 'PHOTO' || ev.source_type === 'VIDEO') return ev.source_type;
+      const img = String(ev.image || '').toLowerCase();
+      if (img.includes('#frame_') || img.endsWith('.mp4') || img.endsWith('.avi') || img.endsWith('.mkv')) {
+        return 'VIDEO';
+      }
+      return 'PHOTO';
+    }
+
+    function ingestEventObject(rawObj, toQueue = false) {
+      const plate = normalizeRuPlate(
+        rawObj.best_plate ||
+        (Array.isArray(rawObj.plates_detected) && rawObj.plates_detected[0]) ||
+        rawObj.plate ||
+        ''
+      );
+      const scoreNum = Number(rawObj.best_score ?? rawObj.score ?? 0.85);
+      const safeScore = Number.isFinite(scoreNum) ? Math.max(0, Math.min(1, Number(scoreNum.toFixed(2)))) : 0.85;
+      const item = {
+        id: Date.now() + Math.floor(Math.random() * 10000),
+        timestamp: rawObj.timestamp || new Date().toISOString(),
+        camera_id: String(rawObj.camera_id || 'video_cam_1'),
+        source_type: inferSourceType(rawObj),
+        image: String(rawObj.image || 'C:\\plates\\test.mp4#frame_120'),
+        plate,
+        score: safeScore
+      };
+
+      if (toQueue) {
+        state.readyQueue.push({
+          ...item,
+          best_plate: item.plate,
+          best_country: 'RU',
+          best_score: item.score
+        });
+      } else {
+        state.events.unshift(item);
+      }
+      return item;
+    }
+
+    function submitSimulatedEvent(toQueue) {
+      const plate = normalizeRuPlate(document.getElementById('simPlateInput').value);
+      const score = parseFloat(document.getElementById('simScoreInput').value);
+      const camera = document.getElementById('simCameraInput').value;
+      const sourceType = document.getElementById('simSourceTypeInput').value;
+      const sourceRef = document.getElementById('simSourceRefInput').value.trim();
+
+      if (!plate) {
+        showToast('Укажите госномер для тестового проезда.', 'warn');
+        return;
+      }
+
+      ingestEventObject({
+        timestamp: new Date().toISOString(),
+        camera_id: camera,
+        source_type: sourceType,
+        image: sourceRef || (sourceType === 'VIDEO' ? 'C:\\plates\\test.mp4#frame_96' : 'C:\\plates\\done\\test_photo.jpg'),
+        best_plate: plate,
+        best_country: 'RU',
+        best_score: Number.isFinite(score) ? score : 0.9
+      }, toQueue);
+
+      renderAll();
+      if (toQueue) {
+        showToast(`Событие ${plate} помещено в очередь Ready (yard.plates).`, 'info');
+      } else {
+        closeModal('testerModal');
+        switchView('arm');
+        showToast(`Проезд ${plate} записан в журнал 1С.`, 'success');
+      }
+    }
+
+    function addBatchDemoEvents() {
+      const batch = [
+        { plate: 'Е204КХ177', score: 0.91, cam: 'video_cam_1', type: 'VIDEO', src: 'C:\\plates\\test.mp4#frame_156' },
+        { plate: 'А123ВС77', score: 0.94, cam: 'test_cam_1', type: 'PHOTO', src: 'C:\\plates\\done\\car_101.jpg' },
+        { plate: 'Х812ОР54', score: 0.76, cam: 'video_cam_1', type: 'VIDEO', src: 'C:\\plates\\test.mp4#frame_168' },
+        { plate: 'М777ММ199', score: 0.97, cam: 'gate_exit_cam', type: 'VIDEO', src: 'C:\\plates\\exit.mp4#frame_48' },
+        { plate: 'В319ТН116', score: 0.83, cam: 'test_cam_1', type: 'PHOTO', src: 'C:\\plates\\done\\car_105.jpg' }
+      ];
+      batch.forEach((b, idx) => {
+        const dt = new Date(Date.now() + idx * 1000).toISOString();
+        ingestEventObject({
+          timestamp: dt,
+          camera_id: b.cam,
+          source_type: b.type,
+          image: b.src,
+          best_plate: b.plate,
+          best_country: 'RU',
+          best_score: b.score
+        }, false);
+      });
+      renderAll();
+      closeModal('testerModal');
+      switchView('arm');
+      showToast('Добавлено 5 тестовых событий в журнал проездов.', 'success');
+    }
+
+    function fillSampleJson() {
+      const sample = [
+        {
+          timestamp: new Date().toISOString(),
+          camera_id: 'test_cam_1',
+          image: 'C:\\plates\\done\\photo_21.jpg',
+          best_plate: 'Н418УВ77',
+          best_country: 'RU',
+          best_score: 0.89
+        },
+        {
+          timestamp: new Date().toISOString(),
+          camera_id: 'video_cam_1',
+          image: 'C:\\plates\\test.mp4#frame_216',
+          best_plate: 'А123ВС77',
+          best_country: 'RU',
+          best_score: 0.95
+        }
+      ];
+      document.getElementById('jsonPayloadTextarea').value = JSON.stringify(sample, null, 2);
+    }
+
+    function importJsonEvents() {
+      const rawText = document.getElementById('jsonPayloadTextarea').value.trim();
+      if (!rawText) {
+        showToast('Вставьте JSON-объект или массив событий перед импортом.', 'warn');
+        return;
+      }
+      try {
+        const parsed = JSON.parse(rawText);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        let count = 0;
+        for (const item of list) {
+          if (item && typeof item === 'object') {
+            ingestEventObject(item, false);
+            count += 1;
+          }
+        }
+        if (count === 0) {
+          showToast('В JSON не найдено подходящих объектов событий.', 'warn');
+          return;
+        }
+        renderAll();
+        closeModal('testerModal');
+        switchView('arm');
+        showToast(`Импортировано событий из JSON: ${count}.`, 'success');
+      } catch (err) {
+        showToast(`Ошибка разбора JSON: ${err.message}`, 'warn');
+      }
+    }
+
+    // Безопасный опрос RabbitMQ HTTP API (localhost:15672) с fallback на очередь/демо-данные
+    async function pullFromRabbitOrDemo() {
+      const url = state.settings.rabbitUrl || 'http://localhost:15672/api/queues/%2F/yard.plates/get';
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1600);
+
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Basic ' + btoa('guest:guest')
+          },
+          body: JSON.stringify({ count: 10, ackmode: 'ack_requeue_false', encoding: 'auto' }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        state.brokerLive = true;
+        state.brokerNote = 'RabbitMQ онлайн (localhost:15672) · 1С ЖурналПроездов';
+
+        if (Array.isArray(data) && data.length > 0) {
+          let added = 0;
+          for (const msg of data) {
+            const payloadStr = typeof msg.payload === 'string' ? msg.payload : JSON.stringify(msg.payload || msg);
+            try {
+              const parsed = JSON.parse(payloadStr);
+              ingestEventObject(parsed, false);
+              added += 1;
+            } catch (_) {
+              // Пропускаем повреждённый payload без падения интерфейса
+            }
+          }
+          renderAll();
+          showToast(`Прочитано из RabbitMQ yard.plates: ${added} сообщ.`, 'success');
+          return;
+        }
+
+        // Если живой брокер ответил пустым массивом, дочитываем локальную буферную очередь Ready при наличии
+        if (state.readyQueue.length > 0) {
+          const drained = state.readyQueue.splice(0, state.readyQueue.length);
+          drained.forEach((item) => ingestEventObject(item, false));
+          renderAll();
+          showToast(`Очередь брокера пуста, забрано из локального буфера Ready: ${drained.length}.`, 'info');
+        } else {
+          renderAll();
+          showToast('Очередь yard.plates пуста, новых событий нет.', 'info');
+        }
+      } catch (_) {
+        clearTimeout(timeoutId);
+        // Безопасный fallback при недоступном брокере или CORS в браузере
+        state.brokerLive = false;
+        state.brokerNote = 'RabbitMQ недоступен / CORS — активен безопасный демо-режим';
+
+        if (state.readyQueue.length > 0) {
+          const drained = state.readyQueue.splice(0, state.readyQueue.length);
+          drained.forEach((item) => ingestEventObject(item, false));
+          renderAll();
+          showToast(`Брокер недоступен (CORS/офлайн). Обработано из очереди Ready: ${drained.length}.`, 'warn');
+        } else {
+          const fallbackItem = ingestEventObject({
+            timestamp: new Date().toISOString(),
+            camera_id: 'video_cam_1',
+            source_type: 'VIDEO',
+            image: 'C:\\plates\\test.mp4#frame_192',
+            best_plate: 'У512КМ77',
+            best_country: 'RU',
+            best_score: 0.87
+          }, false);
+          renderAll();
+          showToast(`Демо-режим: добавлено событие ${fallbackItem.plate} из резервного источника.`, 'info');
+        }
+      }
+    }
+
+    async function checkRabbitStatus(showFeedback = false) {
+      const url = state.settings.rabbitUrl || 'http://localhost:15672/api/queues/%2F/yard.plates/get';
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1400);
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Basic ' + btoa('guest:guest')
+          },
+          body: JSON.stringify({ count: 0, ackmode: 'ack_requeue_true', encoding: 'auto' }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        state.brokerLive = resp.ok;
+        state.brokerNote = resp.ok
+          ? 'RabbitMQ HTTP API доступен (15672) · 1С ЖурналПроездов'
+          : `RabbitMQ ответил HTTP ${resp.status} · резервный режим`;
+      } catch (_) {
+        clearTimeout(timeoutId);
+        state.brokerLive = false;
+        state.brokerNote = 'RabbitMQ (демо-резерв) · 1С ЖурналПроездов';
+      }
+      renderFooterAndModules();
+      if (showFeedback) {
+        showToast(state.brokerNote, state.brokerLive ? 'success' : 'info');
+      }
+    }
+
+    // =======================================================================
+    // ФИЛЬТРАЦИЯ, СОРТИРОВКА И РЕНДЕР ТАБЛИЦЫ АРМ
+    // =======================================================================
+    function getFilteredEvents() {
+      const q = normalizeRuPlate(document.getElementById('filterSearch')?.value || '');
+      const rawQuery = (document.getElementById('filterSearch')?.value || '').trim().toLowerCase();
+      const statusFilter = document.getElementById('filterStatus')?.value || 'ALL';
+      const sourceFilter = document.getElementById('filterSourceType')?.value || 'ALL';
+      const sortMode = document.getElementById('filterSort')?.value || 'TIME_DESC';
+
+      const list = state.events.filter((ev) => {
+        const st = getEventStatus(ev);
+        if (statusFilter !== 'ALL' && st.code !== statusFilter) return false;
+        if (sourceFilter !== 'ALL' && ev.source_type !== sourceFilter) return false;
+
+        if (rawQuery) {
+          const plateNorm = normalizeRuPlate(ev.plate);
+          const camLower = String(ev.camera_id || '').toLowerCase();
+          const imgLower = String(ev.image || '').toLowerCase();
+          const matchPlate = q ? plateNorm.includes(q) : false;
+          const matchText = camLower.includes(rawQuery) || imgLower.includes(rawQuery) || String(ev.plate || '').toLowerCase().includes(rawQuery);
+          if (!matchPlate && !matchText) return false;
+        }
+        return true;
+      });
+
+      list.sort((a, b) => {
+        if (sortMode === 'TIME_ASC') return new Date(a.timestamp) - new Date(b.timestamp);
+        if (sortMode === 'SCORE_DESC') return (b.score || 0) - (a.score || 0);
+        if (sortMode === 'PLATE_ASC') return String(a.plate || '').localeCompare(String(b.plate || ''), 'ru');
+        return new Date(b.timestamp) - new Date(a.timestamp);
+      });
+
+      return list;
+    }
+
+    function resetFilters() {
+      document.getElementById('filterSearch').value = '';
+      document.getElementById('filterStatus').value = 'ALL';
+      document.getElementById('filterSourceType').value = 'ALL';
+      document.getElementById('filterSort').value = 'TIME_DESC';
+      renderTable();
+    }
+
+    function renderKpis() {
+      const total = state.events.length;
+      const ready = state.readyQueue.length;
+      let allowed = 0;
+      let strangers = 0;
+      for (const ev of state.events) {
+        const st = getEventStatus(ev);
+        if (st.allowed) allowed += 1;
+        else if (ev.plate) strangers += 1;
+      }
+
+      document.getElementById('kpiTotal').textContent = String(total);
+      document.getElementById('kpiReady').textContent = String(ready);
+      document.getElementById('kpiAllowed').textContent = String(allowed);
+      document.getElementById('kpiStrangers').textContent = String(strangers);
+      document.getElementById('armWhitelistCount').textContent = String(state.whitelist.length);
+    }
+
+    function renderTable() {
+      renderKpis();
+      const tbody = document.getElementById('eventsTableBody');
+      const emptyBox = document.getElementById('emptyStateBox');
+      const filtered = getFilteredEvents();
+
+      document.getElementById('filteredCountLabel').textContent = `Показано: ${filtered.length} из ${state.events.length}`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        emptyBox.classList.remove('hidden');
+        return;
+      }
+      emptyBox.classList.add('hidden');
+
+      tbody.innerHTML = filtered.map((ev) => {
+        const st = getEventStatus(ev);
+        const scorePct = Math.round((ev.score || 0) * 100);
+        const typeTag = ev.source_type === 'VIDEO'
+          ? '<span class="px-1.5 py-0.5 rounded text-[11px] font-medium bg-orange-50 text-[#c2410c] border border-orange-200/70">ВИДЕО</span>'
+          : '<span class="px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700 border border-gray-200">ФОТО</span>';
+
+        const statusBadge = st.allowed
+          ? '<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">Свой — въезд разрешён</span>'
+          : '<span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">Чужой — проверить охране</span>';
+
+        const actionBtn = !ev.plate
+          ? '<span class="text-xs text-gray-400">—</span>'
+          : st.allowed
+            ? '<span class="text-xs font-medium text-emerald-700">В белом списке</span>'
+            : `<button type="button" onclick="addToWhitelist('${escapeHtml(ev.plate)}')" class="px-3 py-1 rounded-lg text-xs font-medium bg-[#ea580c] hover:bg-[#c2410c] text-white transition cursor-pointer">В белый список</button>`;
+
+        return `
+          <tr class="hover:bg-orange-50/30 transition">
+            <td class="py-3 px-4 whitespace-nowrap text-xs text-gray-700 tabular-nums">${escapeHtml(formatRuDateTime(ev.timestamp))}</td>
+            <td class="py-3 px-4 whitespace-nowrap font-semibold text-gray-900 tracking-wide">${escapeHtml(ev.plate || 'не распознан')}</td>
+            <td class="py-3 px-4 whitespace-nowrap tabular-nums">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-gray-800">${Number(ev.score || 0).toFixed(2)}</span>
+                <span class="text-[11px] text-gray-400">(${scorePct}%)</span>
+              </div>
+            </td>
+            <td class="py-3 px-4">
+              <div class="flex items-center gap-2 flex-wrap">
+                ${typeTag}
+                <span class="text-xs font-medium text-gray-700">${escapeHtml(ev.camera_id)}</span>
+              </div>
+              <div class="text-xs text-gray-400 truncate max-w-xs mt-0.5" title="${escapeHtml(ev.image)}">${escapeHtml(ev.image)}</div>
+            </td>
+            <td class="py-3 px-4 whitespace-nowrap">${statusBadge}</td>
+            <td class="py-3 px-4 whitespace-nowrap text-right">${actionBtn}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderFooterAndModules() {
+      const dot = document.getElementById('footerBrokerDot');
+      const txt = document.getElementById('footerBrokerText');
+      const qInfo = document.getElementById('footerQueueInfo');
+      const dbBadge = document.getElementById('dbCardStatus');
+
+      dot.className = 'w-2 h-2 rounded-full ' + (state.brokerLive ? 'bg-emerald-500' : 'bg-amber-500');
+      txt.textContent = state.brokerNote;
+      qInfo.textContent = `Очередь yard.plates — Ready: ${state.readyQueue.length}`;
+
+      dbBadge.textContent = state.brokerLive ? 'RabbitMQ онлайн' : 'Демо / локальный буфер';
+      dbBadge.className = 'px-3 py-1 rounded-full text-xs font-medium border ' + (
+        state.brokerLive
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-orange-50 text-[#c2410c] border-orange-200'
+      );
+
+      document.getElementById('modYardSummary').textContent = `Событий: ${state.events.length}`;
+      document.getElementById('modOcrSummary').textContent = `score ≥ ${state.settings.minScore.toFixed(2)}`;
+      document.getElementById('modQueueBadge').textContent = `Ready: ${state.readyQueue.length}`;
+      document.getElementById('modLogCount').textContent = `Записей: ${state.events.length}`;
+      document.getElementById('modWhitelistBadge').textContent = `Номеров: ${state.whitelist.length}`;
+      document.getElementById('modSettingsSummary').textContent = `hits=${state.settings.hits}, ttl=${state.settings.ttl}с`;
+    }
+
+    function renderWhitelistModal() {
+      const wrap = document.getElementById('whitelistChips');
+      if (state.whitelist.length === 0) {
+        wrap.innerHTML = '<p class="text-xs text-gray-400">Белый список пока пуст.</p>';
+        return;
+      }
+      wrap.innerHTML = state.whitelist.map((plate) => `
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+          ${escapeHtml(plate)}
+          <button type="button" onclick="removeFromWhitelist('${escapeHtml(plate)}')" class="text-emerald-600 hover:text-rose-600 font-bold cursor-pointer" title="Удалить">✕</button>
+        </span>
+      `).join('');
+    }
+
+    function renderAll() {
+      renderFooterAndModules();
+      renderTable();
+      renderWhitelistModal();
+    }
+
+    // =======================================================================
+    // МОДАЛЬНЫЕ ОКНА
+    // =======================================================================
+    function openModal(id) {
+      document.getElementById(id).classList.remove('hidden');
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function setTesterTab(tab) {
+      const simBtn = document.getElementById('tabSimBtn');
+      const jsonBtn = document.getElementById('tabJsonBtn');
+      const simPanel = document.getElementById('tabSimPanel');
+      const jsonPanel = document.getElementById('tabJsonPanel');
+
+      if (tab === 'json') {
+        jsonBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-[#ea580c] text-white cursor-pointer';
+        simBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer';
+        jsonPanel.classList.remove('hidden');
+        simPanel.classList.add('hidden');
+      } else {
+        simBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-[#ea580c] text-white cursor-pointer';
+        jsonBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer';
+        simPanel.classList.remove('hidden');
+        jsonPanel.classList.add('hidden');
+      }
+    }
+
+    function openTesterModal(tab = 'sim') {
+      setTesterTab(tab);
+      openModal('testerModal');
+    }
+
+    function openWhitelistModal() {
+      renderWhitelistModal();
+      openModal('whitelistModal');
+    }
+
+    function handleAddWhitelistForm(e) {
+      e.preventDefault();
+      const input = document.getElementById('whitelistNewInput');
+      if (addToWhitelist(input.value)) {
+        input.value = '';
+      }
+    }
+
+    function openSettingsModal() {
+      document.getElementById('cfgMinScore').value = state.settings.minScore;
+      document.getElementById('cfgHits').value = state.settings.hits;
+      document.getElementById('cfgTtl').value = state.settings.ttl;
+      document.getElementById('cfgRabbitUrl').value = state.settings.rabbitUrl;
+      openModal('settingsModal');
+    }
+
+    function saveSettingsModal() {
+      const minScore = parseFloat(document.getElementById('cfgMinScore').value);
+      const hits = parseInt(document.getElementById('cfgHits').value, 10);
+      const ttl = parseInt(document.getElementById('cfgTtl').value, 10);
+      const rabbitUrl = document.getElementById('cfgRabbitUrl').value.trim();
+
+      state.settings.minScore = Number.isFinite(minScore) ? Math.max(0.1, Math.min(1, minScore)) : 0.65;
+      state.settings.hits = Number.isFinite(hits) && hits >= 1 ? hits : 2;
+      state.settings.ttl = Number.isFinite(ttl) && ttl >= 1 ? ttl : 45;
+      if (rabbitUrl) state.settings.rabbitUrl = rabbitUrl;
+
+      closeModal('settingsModal');
+      renderAll();
+      showToast('Настройки камер и источников сохранены.', 'success');
+    }
+
+    // =======================================================================
+    // СТАРТ
+    // =======================================================================
+    renderAll();
+    checkRabbitStatus(false);
+  </script>
+</body>
+</html>
