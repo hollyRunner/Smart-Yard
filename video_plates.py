@@ -3,6 +3,7 @@ import json
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 
 import cv2
 import pika
@@ -16,6 +17,7 @@ PROCESS_EVERY_N_FRAMES = 12         # Пропускаем кадры: отпр�
 CONFIRM_HITS = 2                    # Сколько раз номер должен попасться, чтобы подтвердиться
 CONFIRM_WINDOW_SECONDS = 8.0        # Окно времени (в секундах) для набора CONFIRM_HITS
 MIN_SCORE = 0.65                    # Минимальный порог уверенности OCR (от 0.0 до 1.0)
+EVENTS_FILE = Path(r"C:\plates\events.jsonl")
 
 # --- Настройки подключения к RabbitMQ ---
 RABBIT_HOST = "localhost"
@@ -23,7 +25,10 @@ RABBIT_PORT = 5672
 RABBIT_VHOST = "/"
 RABBIT_USER = "guest"
 RABBIT_PASS = "guest"
+RABBIT_EXCHANGE = "yard.events"
 RABBIT_QUEUE = "yard.plates"
+RABBIT_BINDING_KEY = "plates.#"
+RABBIT_ROUTING_KEY = f"plates.video.{CAMERA_ID}"
 
 # --- Правила российских номеров и автоисправление опечаток OCR ---
 RU_LETTERS = "АВЕКМНОРСТУХ"
@@ -200,8 +205,14 @@ def record_and_confirm(
     return count >= required_hits, count
 
 
+def append_event_log(payload: dict) -> None:
+    EVENTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(EVENTS_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
 class Publisher:
-    """Отправляет подтверждённые события в RabbitMQ."""
+    """Отправляет подтверждённые события в RabbitMQ через exchange yard.events."""
 
     def __init__(self) -> None:
         self.connection = None
@@ -219,7 +230,17 @@ class Publisher:
         )
         self.connection = pika.BlockingConnection(params)
         self.channel = self.connection.channel()
+        self.channel.exchange_declare(
+            exchange=RABBIT_EXCHANGE,
+            exchange_type="topic",
+            durable=True,
+        )
         self.channel.queue_declare(queue=RABBIT_QUEUE, durable=True)
+        self.channel.queue_bind(
+            exchange=RABBIT_EXCHANGE,
+            queue=RABBIT_QUEUE,
+            routing_key=RABBIT_BINDING_KEY,
+        )
 
     def close(self) -> None:
         try:
@@ -230,7 +251,7 @@ class Publisher:
         self.connection = None
         self.channel = None
 
-    def publish(self, payload: dict) -> bool:
+    def publish(self, payload: dict, routing_key: str = RABBIT_ROUTING_KEY) -> bool:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         for _ in range(2):
             try:
@@ -242,8 +263,8 @@ class Publisher:
                 ):
                     self.connect()
                 self.channel.basic_publish(
-                    exchange="",
-                    routing_key=RABBIT_QUEUE,
+                    exchange=RABBIT_EXCHANGE,
+                    routing_key=routing_key,
                     body=body,
                     properties=pika.BasicProperties(
                         delivery_mode=2,
@@ -268,7 +289,6 @@ def main() -> None:
     parser.add_argument("--hits", type=int, default=CONFIRM_HITS)
     args = parser.parse_args()
 
-    # Если передан только номер (например "0" или "1") — открывает веб-камеру, иначе файл/поток
     source = int(args.source) if args.source.isdigit() else args.source
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
@@ -288,14 +308,12 @@ def main() -> None:
     )
     try:
         while True:
-            # Считывает следующий кадр из видео или камеры
             ok, frame = cap.read()
             if not ok:
                 print(f"Видео завершено. Всего кадров: {frame_idx}, отправлено в очередь: {sent}.")
                 break
 
             frame_idx += 1
-            # Распознаёт не каждый кадр, а каждый PROCESS_EVERY_N_FRAMES-й для экономии ресурсов
             if frame_idx % PROCESS_EVERY_N_FRAMES == 0:
                 plates, raw_texts = recognize_frame(
                     engine,
@@ -345,9 +363,9 @@ def main() -> None:
                         "plates_detected": [p["plate"] for p in plates],
                         "plates_details": plates,
                     }
-                with open(r"C:\plates\events.jsonl", "a", encoding="utf-8") as f:
-                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                    if publisher.publish(payload):
+
+                    append_event_log(payload)
+                    if publisher.publish(payload, routing_key=f"plates.video.{CAMERA_ID}"):
                         sent_cache[(CAMERA_ID, best_plate)] = now_ts
                         hits_cache.pop((CAMERA_ID, best_plate), None)
                         sent += 1
